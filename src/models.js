@@ -1,0 +1,124 @@
+// 摩托车维修记录 - 纯逻辑模型层（无 DOM 依赖，可在 Node 与浏览器中运行）
+
+export const REPAIR_CATEGORIES = ['保养', '维修', '改装', '轮胎', '其他'];
+
+export function generateId() {
+  if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  return 'rec-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+}
+
+function toNumber(value, fallback = 0) {
+  if (value === '' || value === null || value === undefined) return fallback;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/** 规范化配件列表：过滤空行，数量/单价转数字 */
+export function normalizeParts(parts) {
+  if (!Array.isArray(parts)) return [];
+  return parts
+    .map((p) => ({
+      name: String(p?.name ?? '').trim(),
+      quantity: toNumber(p?.quantity, 0),
+      unitPrice: toNumber(p?.unitPrice, 0),
+    }))
+    .filter((p) => p.name !== '' || p.quantity > 0 || p.unitPrice > 0);
+}
+
+/** 配件小计 = Σ(数量 × 单价) */
+export function calculatePartsSubtotal(parts) {
+  return normalizeParts(parts).reduce(
+    (sum, p) => sum + toNumber(p.quantity) * toNumber(p.unitPrice),
+    0
+  );
+}
+
+/** 总费用 = 配件小计 + 工时费 */
+export function calculateTotal(parts, laborFee) {
+  return calculatePartsSubtotal(parts) + toNumber(laborFee);
+}
+
+/** 由表单输入创建一条完整记录（自动补 id / createdAt / total） */
+export function createRecord(input = {}) {
+  const parts = normalizeParts(input.parts);
+  const laborFee = toNumber(input.laborFee);
+  return {
+    id: generateId(),
+    createdAt: Date.now(),
+    date: input.date ?? '',
+    vehicle: String(input.vehicle ?? '').trim(),
+    mileage: toNumber(input.mileage),
+    category: input.category ?? '其他',
+    description: String(input.description ?? '').trim(),
+    parts,
+    laborFee,
+    total: calculatePartsSubtotal(parts) + laborFee,
+    remark: String(input.remark ?? '').trim(),
+  };
+}
+
+/** 校验表单输入，返回 { valid, errors } */
+export function validateRecord(input = {}) {
+  const errors = [];
+  if (!input.date) errors.push('请填写维修日期');
+  if (!String(input.vehicle ?? '').trim()) errors.push('请填写车型/车牌');
+  if (input.mileage === '' || input.mileage === null || input.mileage === undefined) {
+    errors.push('请填写里程');
+  } else if (!Number.isFinite(Number(input.mileage))) {
+    errors.push('里程必须为数字');
+  }
+  return { valid: errors.length === 0, errors };
+}
+
+/** 排序：默认按日期倒序 */
+export function sortRecords(records, field = 'date', dir = 'desc') {
+  const copy = [...records];
+  copy.sort((a, b) => {
+    const av = a?.[field];
+    const bv = b?.[field];
+    if (av === bv) return (b?.createdAt ?? 0) - (a?.createdAt ?? 0);
+    return av > bv ? 1 : -1;
+  });
+  if (dir === 'desc') copy.reverse();
+  return copy;
+}
+
+/** 筛选：关键词（车型/描述）+ 维修类型 */
+export function filterRecords(records, { keyword = '', category = '' } = {}) {
+  const kw = String(keyword).trim().toLowerCase();
+  return records.filter((r) => {
+    if (category && r.category !== category) return false;
+    if (!kw) return true;
+    const haystack = `${r.vehicle ?? ''} ${r.description ?? ''} ${r.remark ?? ''}`.toLowerCase();
+    return haystack.includes(kw);
+  });
+}
+
+/** 统计汇总 */
+export function computeStats(records) {
+  if (!records.length) return { count: 0, totalCost: 0, latestMileage: 0 };
+  const totalCost = records.reduce((s, r) => s + toNumber(r.total), 0);
+  const latest = sortRecords(records, 'date', 'desc')[0];
+  return {
+    count: records.length,
+    totalCost,
+    latestMileage: toNumber(latest.mileage),
+  };
+}
+
+/** 编辑合并：保留 id / createdAt 与未在表单出现的字段，并重新计算 total */
+export function mergeForEdit(existing, patch) {
+  const parts = patch.parts !== undefined ? normalizeParts(patch.parts) : existing.parts;
+  const laborFee = patch.laborFee !== undefined ? toNumber(patch.laborFee) : toNumber(existing.laborFee);
+  return {
+    ...existing,
+    ...patch,
+    id: existing.id,
+    createdAt: existing.createdAt,
+    parts,
+    laborFee,
+    total: calculatePartsSubtotal(parts) + laborFee,
+  };
+}

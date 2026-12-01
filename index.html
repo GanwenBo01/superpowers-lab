@@ -3,20 +3,138 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>计数器</title>
+    <title>摩托车维修数据记录清单</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <main class="counter-card">
-      <h1 class="counter-title">计数器</h1>
-      <output class="counter-value" data-count aria-live="polite" aria-atomic="true">0</output>
-      <div class="counter-actions">
-        <button type="button" data-action="decrement" aria-label="减一" disabled>−1</button>
-        <button type="button" data-action="reset" class="is-secondary">重置</button>
-        <button type="button" data-action="increment" aria-label="加一">+1</button>
+    <header class="app-header">
+      <div class="app-title">
+        <span class="logo">🏍️</span>
+        <div>
+          <h1>摩托车维修数据记录清单</h1>
+          <p class="subtitle">录入维修记录 · 里程 · 配件 · 费用，数据保存在本地浏览器</p>
+        </div>
       </div>
-      <p class="counter-hint">最小值为 0，点击「重置」可回到初始值。</p>
+    </header>
+
+    <main class="container">
+      <!-- 统计概览 -->
+      <section class="stats" aria-label="统计概览">
+        <div class="stat-card">
+          <span class="stat-label">维修记录</span>
+          <span class="stat-value" data-stat-count>0</span>
+          <span class="stat-unit">次</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">累计费用</span>
+          <span class="stat-value" data-stat-cost>0</span>
+          <span class="stat-unit">元</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-label">最新里程</span>
+          <span class="stat-value" data-stat-mileage>0</span>
+          <span class="stat-unit">km</span>
+        </div>
+      </section>
+
+      <div class="layout">
+        <!-- 录入表单 -->
+        <section class="panel form-panel" aria-label="录入维修记录">
+          <div class="panel-head">
+            <h2 data-form-title>新增维修记录</h2>
+            <button type="button" class="btn btn-ghost" data-action="cancel-edit" hidden>取消编辑</button>
+          </div>
+
+          <form id="record-form" novalidate>
+            <div class="form-grid">
+              <label class="field">
+                <span>维修日期</span>
+                <input type="date" name="date" required />
+              </label>
+              <label class="field">
+                <span>车型 / 车牌</span>
+                <input type="text" name="vehicle" placeholder="如：本田 CB400 / 京A12345" required />
+              </label>
+              <label class="field">
+                <span>里程 (km)</span>
+                <input type="number" name="mileage" min="0" step="1" placeholder="如：12000" required />
+              </label>
+              <label class="field">
+                <span>维修类型</span>
+                <select name="category" data-category-select></select>
+              </label>
+            </div>
+
+            <label class="field">
+              <span>维修内容描述</span>
+              <textarea name="description" rows="2" placeholder="如：更换机油机滤、调整链条"></textarea>
+            </label>
+
+            <!-- 配件清单 -->
+            <div class="parts-block">
+              <div class="parts-head">
+                <span>配件清单</span>
+                <button type="button" class="btn btn-link" data-action="add-part">+ 添加配件</button>
+              </div>
+              <div class="parts-list" data-parts-list></div>
+            </div>
+
+            <div class="form-grid">
+              <label class="field">
+                <span>工时费 (元)</span>
+                <input type="number" name="laborFee" min="0" step="0.01" value="0" />
+              </label>
+              <label class="field">
+                <span>备注</span>
+                <input type="text" name="remark" placeholder="选填" />
+              </label>
+            </div>
+
+            <div class="form-footer">
+              <div class="total-preview">
+                预计费用：<strong data-form-total>0</strong> 元
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary" data-submit-text>保存记录</button>
+              </div>
+            </div>
+
+            <div class="form-errors" data-form-errors role="alert" hidden></div>
+          </form>
+        </section>
+
+        <!-- 记录列表 -->
+        <section class="panel list-panel" aria-label="维修记录列表">
+          <div class="panel-head">
+            <h2>维修记录</h2>
+            <div class="toolbar">
+              <input type="search" class="search" placeholder="搜索车型 / 内容…" data-filter-keyword />
+              <select class="select" data-filter-category>
+                <option value="">全部类型</option>
+              </select>
+              <button type="button" class="btn btn-ghost" data-action="export">导出 JSON</button>
+            </div>
+          </div>
+
+          <div class="records" data-records></div>
+          <div class="empty-state" data-empty hidden>
+            <p>暂无维修记录</p>
+            <p class="empty-hint">在左侧填写表单保存第一条记录吧</p>
+          </div>
+        </section>
+      </div>
     </main>
+
+    <template id="part-row-template">
+      <div class="part-row">
+        <input type="text" name="partName" placeholder="配件名称" class="part-name" />
+        <input type="number" name="partQty" placeholder="数量" min="0" step="1" class="part-qty" />
+        <input type="number" name="partPrice" placeholder="单价" min="0" step="0.01" class="part-price" />
+        <span class="part-subtotal" data-part-subtotal>0</span>
+        <button type="button" class="btn btn-icon" data-action="remove-part" aria-label="删除配件">×</button>
+      </div>
+    </template>
+
     <script type="module" src="./src/app.js"></script>
   </body>
 </html>
