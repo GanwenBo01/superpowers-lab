@@ -8,6 +8,7 @@ import {
   computeStats,
   mergeForEdit,
   calculatePartsSubtotal,
+  generateId,
 } from './models.js';
 import { RecordsStorage } from './storage.js';
 
@@ -54,6 +55,9 @@ function bindEvents() {
     renderList();
   });
   $('[data-action="export"]').addEventListener('click', exportJSON);
+  $('[data-action="clear-filter"]').addEventListener('click', clearFilters);
+  $('[data-action="import"]').addEventListener('click', () => $('[data-import-file]').click());
+  $('[data-import-file]').addEventListener('change', onImportFile);
 }
 
 /* ---------------- 配件行 ---------------- */
@@ -116,7 +120,8 @@ function showErrors(errors) {
     return;
   }
   box.hidden = false;
-  box.innerHTML = '<ul>' + errors.map((e) => `<li>${e}</li>`).join('') + '</ul>';
+  // 错误信息可能含用户输入（如配件名），必须转义防止 XSS
+  box.innerHTML = '<ul>' + errors.map((e) => `<li>${escapeHtml(e)}</li>`).join('') + '</ul>';
 }
 
 function onSubmit(e) {
@@ -126,7 +131,8 @@ function onSubmit(e) {
   showErrors(errors);
   if (!valid) return;
 
-  if (state.editingId) {
+  const wasEditing = !!state.editingId;
+  if (wasEditing) {
     const idx = state.records.findIndex((r) => r.id === state.editingId);
     if (idx >= 0) {
       state.records[idx] = mergeForEdit(state.records[idx], input);
@@ -139,6 +145,7 @@ function onSubmit(e) {
   storage.save(state.records);
   resetForm();
   renderAll();
+  showToast(wasEditing ? '记录已更新' : '记录已保存');
 }
 
 function resetForm() {
@@ -188,6 +195,7 @@ function deleteRecord(id) {
   if (state.editingId === id) cancelEdit();
   storage.save(state.records);
   renderAll();
+  showToast('记录已删除');
 }
 
 /* ---------------- 渲染 ---------------- */
@@ -204,6 +212,7 @@ function renderStats() {
 }
 
 function renderList() {
+  updateFilterUI();
   const container = $('[data-records]');
   const filtered = filterRecords(sortRecords(state.records), state.filters);
   const empty = $('[data-empty]');
@@ -265,6 +274,66 @@ function escapeHtml(str) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+/* ---------------- 反馈 / 筛选 / 导入 ---------------- */
+function showToast(message, type = 'success') {
+  const container = $('[data-toast-container]');
+  const toast = document.createElement('div');
+  toast.className = `toast toast-${type}`;
+  toast.textContent = message; // textContent 自动转义，防 XSS
+  container.appendChild(toast);
+  requestAnimationFrame(() => toast.classList.add('is-visible'));
+  setTimeout(() => {
+    toast.classList.remove('is-visible');
+    setTimeout(() => toast.remove(), 250);
+  }, 2200);
+}
+
+function updateFilterUI() {
+  const active = state.filters.keyword.trim() !== '' || state.filters.category !== '';
+  const btn = $('[data-action="clear-filter"]');
+  if (btn) btn.hidden = !active;
+}
+
+function clearFilters() {
+  state.filters = { keyword: '', category: '' };
+  $('[data-filter-keyword]').value = '';
+  $('[data-filter-category]').value = '';
+  updateFilterUI();
+  renderList();
+}
+
+function onImportFile(e) {
+  const file = e.target.files?.[0];
+  e.target.value = ''; // 重置，允许重复导入同一文件
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const data = JSON.parse(reader.result);
+      if (!Array.isArray(data)) throw new Error('文件格式不正确：应为记录数组');
+      const existingIds = new Set(state.records.map((r) => r.id));
+      const imported = [];
+      for (const r of data) {
+        if (!r || typeof r !== 'object') continue;
+        // 防止 id 冲突：缺失或与现有重复时重新生成，避免覆盖已有记录
+        const id = r.id && !existingIds.has(r.id) ? r.id : generateId();
+        existingIds.add(id);
+        imported.push({ ...r, id });
+      }
+      if (!imported.length) throw new Error('文件中没有可导入的有效记录');
+      if (!confirm(`即将导入 ${imported.length} 条记录并追加到现有数据，是否继续？`)) return;
+      state.records.push(...imported);
+      storage.save(state.records);
+      renderAll();
+      showToast(`成功导入 ${imported.length} 条记录`);
+    } catch (err) {
+      showToast(err.message || '导入失败', 'error');
+    }
+  };
+  reader.onerror = () => showToast('读取文件失败', 'error');
+  reader.readAsText(file);
 }
 
 /* ---------------- 导出 ---------------- */

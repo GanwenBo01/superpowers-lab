@@ -108,11 +108,19 @@
           <div class="panel-head">
             <h2>维修记录</h2>
             <div class="toolbar">
-              <input type="search" class="search" placeholder="搜索车型 / 内容…" data-filter-keyword />
+              <input
+                type="search"
+                class="search"
+                placeholder="搜索车型/内容（空格分隔多关键词）"
+                data-filter-keyword
+              />
               <select class="select" data-filter-category>
                 <option value="">全部类型</option>
               </select>
+              <button type="button" class="btn btn-ghost" data-action="clear-filter" hidden>清除筛选</button>
               <button type="button" class="btn btn-ghost" data-action="export">导出 JSON</button>
+              <button type="button" class="btn btn-ghost" data-action="import">导入 JSON</button>
+              <input type="file" data-import-file accept="application/json,.json" hidden />
             </div>
           </div>
 
@@ -135,6 +143,7 @@
       </div>
     </template>
 
+    <div class="toast-container" data-toast-container aria-live="polite"></div>
     <script type="module" src="./src/app.js"></script>
   </body>
 </html>
