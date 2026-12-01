@@ -68,7 +68,15 @@ export function validateRecord(input = {}) {
     errors.push('请填写里程');
   } else if (!Number.isFinite(Number(input.mileage))) {
     errors.push('里程必须为数字');
+  } else if (Number(input.mileage) < 0) {
+    errors.push('里程不能为负数');
   }
+  // 配件数量校验：空行已被 normalizeParts 过滤，仅校验保留行
+  normalizeParts(input.parts).forEach((p) => {
+    if (p.quantity <= 0) {
+      errors.push(`配件「${p.name || '未命名'}」数量必须大于 0`);
+    }
+  });
   return { valid: errors.length === 0, errors };
 }
 
@@ -85,14 +93,14 @@ export function sortRecords(records, field = 'date', dir = 'desc') {
   return copy;
 }
 
-/** 筛选：关键词（车型/描述）+ 维修类型 */
+/** 筛选：关键词（车型/描述/备注，空格分隔多词 AND）+ 维修类型 */
 export function filterRecords(records, { keyword = '', category = '' } = {}) {
-  const kw = String(keyword).trim().toLowerCase();
+  const tokens = String(keyword).trim().toLowerCase().split(/\s+/).filter(Boolean);
   return records.filter((r) => {
     if (category && r.category !== category) return false;
-    if (!kw) return true;
+    if (!tokens.length) return true;
     const haystack = `${r.vehicle ?? ''} ${r.description ?? ''} ${r.remark ?? ''}`.toLowerCase();
-    return haystack.includes(kw);
+    return tokens.every((t) => haystack.includes(t));
   });
 }
 

@@ -173,3 +173,122 @@ test('mergeForEdit 保留 id 与未在表单中出现的字段', () => {
   assert.equal(updated.vehicle, '新车');
   assert.equal(updated.total, 60);
 });
+
+/* ============ 边界场景补充 ============ */
+
+// 1. 负数里程拦截
+test('validateRecord 里程为负数时拦截', () => {
+  const result = validateRecord({ date: '2026-11-01', vehicle: '本田', mileage: -1 });
+  assert.equal(result.valid, false);
+  assert.ok(result.errors.includes('里程不能为负数'));
+});
+
+test('validateRecord 里程为 0 时合法（边界：0 不是负数）', () => {
+  const result = validateRecord({ date: '2026-11-01', vehicle: '本田', mileage: 0 });
+  assert.equal(result.valid, true);
+});
+
+// 2. 配件数量为 0 校验
+test('validateRecord 配件数量为 0 时拦截', () => {
+  const result = validateRecord({
+    date: '2026-11-01',
+    vehicle: '本田',
+    mileage: 100,
+    parts: [{ name: '机油', quantity: 0, unitPrice: 60 }],
+  });
+  assert.equal(result.valid, false);
+  assert.ok(result.errors.some((e) => e.includes('机油') && e.includes('数量')));
+});
+
+test('validateRecord 配件数量为负数时拦截', () => {
+  const result = validateRecord({
+    date: '2026-11-01',
+    vehicle: '本田',
+    mileage: 100,
+    parts: [{ name: '刹车片', quantity: -2, unitPrice: 200 }],
+  });
+  assert.equal(result.valid, false);
+  assert.ok(result.errors.some((e) => e.includes('刹车片') && e.includes('数量')));
+});
+
+test('validateRecord 空配件行不触发数量校验（空行应被忽略）', () => {
+  const result = validateRecord({
+    date: '2026-11-01',
+    vehicle: '本田',
+    mileage: 100,
+    parts: [{ name: '', quantity: '', unitPrice: '' }],
+  });
+  assert.equal(result.valid, true);
+});
+
+test('validateRecord 配件数量正常时合法', () => {
+  const result = validateRecord({
+    date: '2026-11-01',
+    vehicle: '本田',
+    mileage: 100,
+    parts: [{ name: '机油', quantity: 2, unitPrice: 60 }],
+  });
+  assert.equal(result.valid, true);
+});
+
+// 3. 多关键词同时筛选（AND 逻辑）
+test('filterRecords 多关键词需同时命中（AND）', () => {
+  const records = [
+    { id: 'a', vehicle: '本田 CB400', description: '换机油' },
+    { id: 'b', vehicle: '雅马哈 R3', description: '换轮胎' },
+    { id: 'c', vehicle: '本田 CB400', description: '换轮胎' },
+  ];
+  // 同时含「本田」和「机油」→ 仅 a
+  assert.deepEqual(
+    filterRecords(records, { keyword: '本田 机油' }).map((r) => r.id),
+    ['a']
+  );
+  // 同时含「本田」和「轮胎」→ 仅 c
+  assert.deepEqual(
+    filterRecords(records, { keyword: '本田 轮胎' }).map((r) => r.id),
+    ['c']
+  );
+  // 两个词无法同时满足 → 空
+  assert.deepEqual(
+    filterRecords(records, { keyword: '雅马哈 机油' }).map((r) => r.id),
+    []
+  );
+});
+
+test('filterRecords 多关键词与类型筛选可叠加', () => {
+  const records = [
+    { id: 'a', vehicle: '本田 CB400', description: '换机油', category: '保养' },
+    { id: 'b', vehicle: '本田 CB400', description: '补胎', category: '维修' },
+  ];
+  assert.deepEqual(
+    filterRecords(records, { keyword: '本田', category: '保养' }).map((r) => r.id),
+    ['a']
+  );
+});
+
+test('filterRecords 单关键词行为保持不变（回归）', () => {
+  const records = [{ id: 'a', vehicle: '本田 CB400', description: '换机油' }];
+  assert.deepEqual(
+    filterRecords(records, { keyword: '本田' }).map((r) => r.id),
+    ['a']
+  );
+});
+
+// 4. 编辑时 id 不被覆盖，防止数据错乱
+test('mergeForEdit 即使 patch 携带 id 也不覆盖原 id', () => {
+  const existing = { id: 'rec-orig', createdAt: 100, vehicle: '旧车', mileage: 1000 };
+  const updated = mergeForEdit(existing, { id: 'evil-id', vehicle: '新车', mileage: 2000 });
+  assert.equal(updated.id, 'rec-orig');
+  assert.equal(updated.createdAt, 100);
+  assert.equal(updated.vehicle, '新车');
+});
+
+test('mergeForEdit 编辑后原记录 id 在列表中仍可被定位（防错乱回归）', () => {
+  const list = [{ id: 'rec-1', createdAt: 1, vehicle: 'a', mileage: 1 }];
+  const patched = mergeForEdit(list[0], { id: 'hacked', mileage: 2 });
+  list[0] = patched;
+  assert.ok(list.some((r) => r.id === 'rec-1'));
+  assert.equal(list.find((r) => r.id === 'rec-1').mileage, 2);
+  // 被注入的恶意 id 不应出现在列表中
+  assert.equal(list.some((r) => r.id === 'hacked'), false);
+});
