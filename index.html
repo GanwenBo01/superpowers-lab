@@ -37,6 +37,74 @@
         </div>
       </section>
 
+      <!-- 维修提醒 -->
+      <section class="panel reminders-panel" aria-label="维修提醒">
+        <div class="panel-head">
+          <h2>
+            维修提醒
+            <span class="reminder-badge" data-reminder-count hidden>0 项到期</span>
+          </h2>
+          <button type="button" class="btn btn-primary" data-action="add-reminder">+ 新增提醒</button>
+        </div>
+
+        <form class="reminder-form" data-reminder-form novalidate hidden>
+          <div class="form-grid">
+            <label class="field">
+              <span>提醒名称</span>
+              <input type="text" name="title" placeholder="如：更换机油 / 年检到期" required />
+            </label>
+            <label class="field">
+              <span>关联车辆</span>
+              <select name="vehicle" data-reminder-vehicle>
+                <option value="">不关联车辆</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>提醒类型</span>
+              <select name="type" data-reminder-type>
+                <option value="date">按日期到期</option>
+                <option value="mileage">按里程到达</option>
+                <option value="cycle">固定周期重复</option>
+              </select>
+            </label>
+            <label class="field" data-field="dueDate">
+              <span>到期日期</span>
+              <input type="date" name="dueDate" />
+            </label>
+            <label class="field" data-field="dueMileage" hidden>
+              <span>目标里程 (km)</span>
+              <input type="number" name="dueMileage" min="0" step="1" placeholder="如：5000" />
+            </label>
+            <label class="field" data-field="currentMileage" hidden>
+              <span>当前里程 (km)</span>
+              <input type="number" name="currentMileage" min="0" step="1" placeholder="不关联车辆时填写" />
+            </label>
+            <label class="field" data-field="cycleType" hidden>
+              <span>周期类型</span>
+              <select name="cycleType">
+                <option value="mileage">按里程</option>
+                <option value="date">按天数</option>
+              </select>
+            </label>
+            <label class="field" data-field="cycleValue" hidden>
+              <span>周期数值</span>
+              <input type="number" name="cycleValue" min="1" step="1" placeholder="如：3000(km) 或 90(天)" />
+            </label>
+          </div>
+          <label class="field">
+            <span>备注</span>
+            <input type="text" name="note" placeholder="选填" />
+          </label>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">保存提醒</button>
+            <button type="button" class="btn btn-ghost" data-action="cancel-reminder">取消</button>
+          </div>
+          <div class="form-errors" data-reminder-errors role="alert" hidden></div>
+        </form>
+
+        <div class="reminders-list" data-reminders-list></div>
+      </section>
+
       <div class="layout">
         <!-- 录入表单 -->
         <section class="panel form-panel" aria-label="录入维修记录">
@@ -142,6 +210,18 @@
         <button type="button" class="btn btn-icon" data-action="remove-part" aria-label="删除配件">×</button>
       </div>
     </template>
+
+    <!-- 到期提醒弹窗 -->
+    <div class="modal-overlay" data-reminder-modal hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-label="维修提醒">
+        <h3>⏰ 维修提醒</h3>
+        <div class="modal-body" data-modal-body></div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-primary" data-action="modal-complete">完成</button>
+          <button type="button" class="btn btn-ghost" data-action="modal-later">稍后</button>
+        </div>
+      </div>
+    </div>
 
     <div class="toast-container" data-toast-container aria-live="polite"></div>
     <script type="module" src="./src/app.js"></script>

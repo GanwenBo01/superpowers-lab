@@ -130,3 +130,31 @@ export function mergeForEdit(existing, patch) {
     total: calculatePartsSubtotal(parts) + laborFee,
   };
 }
+
+/** 按车辆聚合维修记录，取每辆车的最新（最大）里程 */
+export function getLatestMileageByVehicle(records) {
+  const map = {};
+  for (const r of records) {
+    const vehicle = String(r?.vehicle ?? '').trim();
+    if (!vehicle) continue;
+    const mileage = Number(r?.mileage) || 0;
+    if (map[vehicle] === undefined || mileage > map[vehicle]) {
+      map[vehicle] = mileage;
+    }
+  }
+  return map;
+}
+
+/** 提取记录中出现过的不重复车辆列表（供提醒关联下拉使用） */
+export function listVehicles(records) {
+  const seen = new Set();
+  const list = [];
+  for (const r of records) {
+    const vehicle = String(r?.vehicle ?? '').trim();
+    if (vehicle && !seen.has(vehicle)) {
+      seen.add(vehicle);
+      list.push(vehicle);
+    }
+  }
+  return list;
+}

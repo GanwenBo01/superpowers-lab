@@ -9,18 +9,38 @@ import {
   mergeForEdit,
   calculatePartsSubtotal,
   generateId,
+  getLatestMileageByVehicle,
+  listVehicles,
 } from './models.js';
 import { RecordsStorage } from './storage.js';
+import {
+  createReminder,
+  validateReminder,
+  getReminderStatus,
+  completeReminder,
+  countOverdue,
+  getDueInfo,
+} from './reminders.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+// 限定在维修记录表单内查询，避免与提醒表单的同名字段（如 name="vehicle"）冲突
+const rf = () => $('#record-form');
+const $rf = (sel) => $(sel, rf());
 
 const storage = new RecordsStorage();
+const reminderStorage = new RecordsStorage({ key: 'moto-reminders' });
 const state = {
   records: storage.load(),
   editingId: null,
   filters: { keyword: '', category: '' },
+  reminders: reminderStorage.load(),
 };
+
+// 稍后冷却：到期提醒被"稍后"后，4 小时内不再重复弹窗
+const NOTIFY_COOLDOWN_MS = 4 * 60 * 60 * 1000;
+// 当前正在弹窗中处理的提醒 id（逐条处理）
+let activeModalReminderId = null;
 
 function init() {
   populateCategoryOptions();
@@ -28,7 +48,10 @@ function init() {
   bindEvents();
   renderAll();
   // 默认日期为今天
-  $('[name="date"]').value = new Date().toISOString().slice(0, 10);
+  $rf('[name="date"]').value = new Date().toISOString().slice(0, 10);
+  // 启动时扫描到期提醒，并每分钟复查（处理时间推进产生的新到期）
+  setTimeout(checkAndNotify, 300);
+  setInterval(checkAndNotify, 60 * 1000);
 }
 
 function populateCategoryOptions() {
@@ -58,6 +81,16 @@ function bindEvents() {
   $('[data-action="clear-filter"]').addEventListener('click', clearFilters);
   $('[data-action="import"]').addEventListener('click', () => $('[data-import-file]').click());
   $('[data-import-file]').addEventListener('change', onImportFile);
+
+  // 维修提醒
+  $('[data-action="add-reminder"]').addEventListener('click', openReminderForm);
+  $('[data-action="cancel-reminder"]').addEventListener('click', closeReminderForm);
+  $('[data-reminder-form]').addEventListener('submit', onReminderSubmit);
+  $('[data-reminder-type]').addEventListener('change', toggleReminderFields);
+  $('[data-reminder-vehicle]').addEventListener('change', toggleReminderFields);
+  $('[data-reminders-list]').addEventListener('click', onReminderListClick);
+  $('[data-action="modal-complete"]').addEventListener('click', onModalComplete);
+  $('[data-action="modal-later"]').addEventListener('click', onModalLater);
 }
 
 /* ---------------- 配件行 ---------------- */
@@ -73,7 +106,7 @@ function addPartRow(prefill = {}) {
     row.remove();
     updateFormTotal();
   });
-  $('[data-parts-list]').appendChild(row);
+  $rf('[data-parts-list]').appendChild(row);
   updatePartSubtotal(row);
 }
 
@@ -84,7 +117,7 @@ function updatePartSubtotal(row) {
 }
 
 function collectParts() {
-  return $$('.part-row', $('[data-parts-list]')).map((row) => ({
+  return $$('.part-row', $rf('[data-parts-list]')).map((row) => ({
     name: $('.part-name', row).value.trim(),
     quantity: $('.part-qty', row).value,
     unitPrice: $('.part-price', row).value,
@@ -93,7 +126,7 @@ function collectParts() {
 
 function updateFormTotal() {
   const parts = collectParts();
-  const labor = Number($('[name="laborFee"]').value) || 0;
+  const labor = Number($rf('[name="laborFee"]').value) || 0;
   const total = calculatePartsSubtotal(parts) + labor;
   $('[data-form-total]').textContent = total.toFixed(2);
 }
@@ -101,14 +134,14 @@ function updateFormTotal() {
 /* ---------------- 表单提交 ---------------- */
 function collectForm() {
   return {
-    date: $('[name="date"]').value,
-    vehicle: $('[name="vehicle"]').value,
-    mileage: $('[name="mileage"]').value,
-    category: $('[data-category-select]').value,
-    description: $('[name="description"]').value,
+    date: $rf('[name="date"]').value,
+    vehicle: $rf('[name="vehicle"]').value,
+    mileage: $rf('[name="mileage"]').value,
+    category: $rf('[data-category-select]').value,
+    description: $rf('[name="description"]').value,
     parts: collectParts(),
-    laborFee: $('[name="laborFee"]').value,
-    remark: $('[name="remark"]').value,
+    laborFee: $rf('[name="laborFee"]').value,
+    remark: $rf('[name="remark"]').value,
   };
 }
 
@@ -150,10 +183,10 @@ function onSubmit(e) {
 
 function resetForm() {
   $('#record-form').reset();
-  $('[data-parts-list]').innerHTML = '';
+  $rf('[data-parts-list]').innerHTML = '';
   addPartRow();
-  $('[name="date"]').value = new Date().toISOString().slice(0, 10);
-  $('[data-category-select]').value = REPAIR_CATEGORIES[0];
+  $rf('[name="date"]').value = new Date().toISOString().slice(0, 10);
+  $rf('[data-category-select]').value = REPAIR_CATEGORIES[0];
   $('[data-form-title]').textContent = '新增维修记录';
   $('[data-submit-text]').textContent = '保存记录';
   $('[data-action="cancel-edit"]').hidden = true;
@@ -171,14 +204,14 @@ function editRecord(id) {
   const record = state.records.find((r) => r.id === id);
   if (!record) return;
   state.editingId = id;
-  $('[name="date"]').value = record.date;
-  $('[name="vehicle"]').value = record.vehicle;
-  $('[name="mileage"]').value = record.mileage;
-  $('[data-category-select]').value = record.category;
-  $('[name="description"]').value = record.description;
-  $('[name="laborFee"]').value = record.laborFee;
-  $('[name="remark"]').value = record.remark;
-  $('[data-parts-list]').innerHTML = '';
+  $rf('[name="date"]').value = record.date;
+  $rf('[name="vehicle"]').value = record.vehicle;
+  $rf('[name="mileage"]').value = record.mileage;
+  $rf('[data-category-select]').value = record.category;
+  $rf('[name="description"]').value = record.description;
+  $rf('[name="laborFee"]').value = record.laborFee;
+  $rf('[name="remark"]').value = record.remark;
+  $rf('[data-parts-list]').innerHTML = '';
   record.parts.forEach((p) => addPartRow(p));
   if (!record.parts.length) addPartRow();
   $('[data-form-title]').textContent = '编辑维修记录';
@@ -202,6 +235,12 @@ function deleteRecord(id) {
 function renderAll() {
   renderStats();
   renderList();
+  renderReminders();
+}
+
+/** 提醒相关共用上下文：当前时间 + 各车辆最新里程 */
+function reminderCtx() {
+  return { now: Date.now(), latestMileageMap: getLatestMileageByVehicle(state.records) };
 }
 
 function renderStats() {
@@ -334,6 +373,274 @@ function onImportFile(e) {
   };
   reader.onerror = () => showToast('读取文件失败', 'error');
   reader.readAsText(file);
+}
+
+/* ---------------- 维修提醒 ---------------- */
+function refreshReminderVehicleOptions() {
+  const select = $('[data-reminder-vehicle]');
+  const current = select.value;
+  select.innerHTML = '<option value="">不关联车辆</option>';
+  listVehicles(state.records).forEach((v) => {
+    select.insertAdjacentHTML(
+      'beforeend',
+      `<option value="${escapeHtml(v)}">${escapeHtml(v)}</option>`
+    );
+  });
+  if ([...select.options].some((o) => o.value === current)) {
+    select.value = current;
+  } else {
+    select.value = '';
+  }
+}
+
+/** 根据提醒类型与是否关联车辆，切换表单字段显隐 */
+function toggleReminderFields() {
+  const type = $('[data-reminder-type]').value;
+  const vehicle = $('[data-reminder-vehicle]').value;
+  const fields = {
+    dueDate: $('[data-field="dueDate"]'),
+    dueMileage: $('[data-field="dueMileage"]'),
+    currentMileage: $('[data-field="currentMileage"]'),
+    cycleType: $('[data-field="cycleType"]'),
+    cycleValue: $('[data-field="cycleValue"]'),
+  };
+  Object.values(fields).forEach((f) => (f.hidden = true));
+  if (type === 'date') {
+    fields.dueDate.hidden = false;
+  } else if (type === 'mileage') {
+    fields.dueMileage.hidden = false;
+    if (!vehicle) fields.currentMileage.hidden = false;
+  } else if (type === 'cycle') {
+    fields.cycleType.hidden = false;
+    fields.cycleValue.hidden = false;
+  }
+}
+
+function openReminderForm() {
+  $('[data-reminder-form]').hidden = false;
+  $('[data-reminder-form]').reset();
+  refreshReminderVehicleOptions();
+  $('[data-reminder-type]').value = 'date';
+  toggleReminderFields();
+  showReminderErrors([]);
+  requestNotificationPermission(); // 在用户手势内请求通知权限
+}
+
+function closeReminderForm() {
+  $('[data-reminder-form]').hidden = true;
+  showReminderErrors([]);
+}
+
+function requestNotificationPermission() {
+  if (!('Notification' in window)) return;
+  if (Notification.permission === 'default') {
+    Notification.requestPermission().catch(() => {});
+  }
+}
+
+function collectReminderForm() {
+  const f = $('[data-reminder-form]');
+  return {
+    title: f.title.value,
+    vehicle: f.vehicle.value,
+    type: f.type.value,
+    dueDate: f.dueDate.value,
+    dueMileage: f.dueMileage.value,
+    currentMileage: f.currentMileage.value,
+    cycleType: f.cycleType.value,
+    cycleValue: f.cycleValue.value,
+    note: f.note.value,
+  };
+}
+
+function showReminderErrors(errors) {
+  const box = $('[data-reminder-errors]');
+  if (!errors.length) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  box.hidden = false;
+  box.innerHTML = '<ul>' + errors.map((e) => `<li>${escapeHtml(e)}</li>`).join('') + '</ul>';
+}
+
+function onReminderSubmit(e) {
+  e.preventDefault();
+  const input = collectReminderForm();
+  const { valid, errors } = validateReminder(input);
+  showReminderErrors(errors);
+  if (!valid) return;
+  state.reminders.push(createReminder(input));
+  reminderStorage.save(state.reminders);
+  closeReminderForm();
+  renderReminders();
+  showToast('提醒已创建');
+  checkAndNotify(); // 新建提醒可能立即到期
+}
+
+function statusLabel(status) {
+  return status === 'overdue' ? '已到期' : status === 'completed' ? '已完成' : '待提醒';
+}
+
+function renderReminders() {
+  refreshReminderVehicleOptions();
+  const ctx = reminderCtx();
+  const overdueCount = countOverdue(state.reminders, ctx);
+  const badge = $('[data-reminder-count]');
+  badge.hidden = overdueCount === 0;
+  badge.textContent = `${overdueCount} 项到期`;
+
+  const container = $('[data-reminders-list]');
+  if (!state.reminders.length) {
+    container.innerHTML = '<div class="reminder-empty">暂无提醒，点击「新增提醒」创建第一条</div>';
+    return;
+  }
+
+  // 排序：已到期 → 待提醒 → 已完成；同级按创建时间倒序
+  const order = { overdue: 0, pending: 1, completed: 2 };
+  const sorted = [...state.reminders].sort((a, b) => {
+    const sa = order[getReminderStatus(a, ctx)];
+    const sb = order[getReminderStatus(b, ctx)];
+    if (sa !== sb) return sa - sb;
+    return (b.createdAt || 0) - (a.createdAt || 0);
+  });
+
+  container.innerHTML = sorted
+    .map((r) => {
+      const status = getReminderStatus(r, ctx);
+      const due = getDueInfo(r, ctx);
+      const vehicleTag = r.vehicle ? escapeHtml(r.vehicle) : '通用';
+      const isCompleted = status === 'completed';
+      return `
+        <article class="reminder-card ${status === 'overdue' ? 'is-overdue' : ''} ${isCompleted ? 'is-completed' : ''}" data-id="${r.id}">
+          <div class="reminder-main">
+            <div class="reminder-title">${escapeHtml(r.title)}</div>
+            <div class="reminder-meta">
+              <span>🚗 ${vehicleTag}</span>
+              <span class="modal-due">⏳ ${escapeHtml(due.label)}</span>
+            </div>
+            ${r.note ? `<div class="reminder-note">${escapeHtml(r.note)}</div>` : ''}
+          </div>
+          <div class="reminder-status">
+            <span class="status-badge ${status}">${statusLabel(status)}</span>
+            <div class="reminder-actions">
+              ${isCompleted ? '' : `<button type="button" class="btn btn-ghost" data-action="complete-reminder" data-id="${r.id}">完成</button>`}
+              <button type="button" class="btn btn-danger" data-action="delete-reminder" data-id="${r.id}">删除</button>
+            </div>
+          </div>
+        </article>`;
+    })
+    .join('');
+}
+
+function onReminderListClick(e) {
+  const btn = e.target.closest('[data-action]');
+  if (!btn) return;
+  const id = btn.dataset.id;
+  if (btn.dataset.action === 'complete-reminder') {
+    completeReminderById(id);
+  } else if (btn.dataset.action === 'delete-reminder') {
+    deleteReminderById(id);
+  }
+}
+
+/** 纯数据：完成提醒（列表与弹窗共用，不依赖 DOM 参数，避免入口差异崩溃） */
+function completeReminderById(id) {
+  const idx = state.reminders.findIndex((r) => r.id === id);
+  if (idx < 0) return;
+  const r = state.reminders[idx];
+  const ctx = reminderCtx();
+  const completedMileage = r.vehicle
+    ? ctx.latestMileageMap[r.vehicle]
+    : Number(r.currentMileage) || 0;
+  state.reminders[idx] = completeReminder(r, { now: Date.now(), completedMileage });
+  reminderStorage.save(state.reminders);
+  const wasModal = activeModalReminderId === id;
+  renderReminders();
+  if (wasModal) closeReminderModal();
+  showToast(r.type === 'cycle' ? '已完成，提醒已顺延到下一周期' : '提醒已完成');
+  checkAndNotify(); // 继续处理下一条到期
+}
+
+function deleteReminderById(id) {
+  if (!confirm('确定删除这条提醒吗？')) return;
+  state.reminders = state.reminders.filter((r) => r.id !== id);
+  reminderStorage.save(state.reminders);
+  renderReminders();
+  showToast('提醒已删除');
+}
+
+/* ---------- 到期扫描 / 弹窗 / 浏览器通知 ---------- */
+function shouldNotify(reminder, ctx) {
+  if (getReminderStatus(reminder, ctx) !== 'overdue') return false;
+  if (reminder.notifiedAt == null) return true;
+  return Date.now() - reminder.notifiedAt > NOTIFY_COOLDOWN_MS;
+}
+
+function checkAndNotify() {
+  if (activeModalReminderId) return; // 已有弹窗处理中，不叠加
+  const ctx = reminderCtx();
+  const next = state.reminders.find((r) => shouldNotify(r, ctx));
+  if (!next) return;
+  showReminderModal(next);
+  notifyBrowser(next);
+}
+
+function showReminderModal(reminder) {
+  const modal = $('[data-reminder-modal]');
+  const body = $('[data-modal-body]');
+  if (!modal || !body) return; // 防御：DOM 缺失时不抛错、不占用 active 锁
+  activeModalReminderId = reminder.id;
+  const due = getDueInfo(reminder, reminderCtx());
+  body.innerHTML = `
+    <div><strong>${escapeHtml(reminder.title)}</strong></div>
+    <div style="margin-top:6px;color:var(--text-muted);font-size:13px;">
+      ${reminder.vehicle ? `车辆：${escapeHtml(reminder.vehicle)}` : '通用提醒'}
+    </div>
+    <div style="margin-top:6px;">到期：<span class="modal-due">${escapeHtml(due.label)}</span></div>
+    ${reminder.note ? `<div style="margin-top:6px;color:var(--text-muted);font-size:13px;">${escapeHtml(reminder.note)}</div>` : ''}
+  `;
+  $('[data-reminder-modal]').hidden = false;
+}
+
+function closeReminderModal() {
+  activeModalReminderId = null;
+  $('[data-reminder-modal]').hidden = true;
+}
+
+function onModalComplete() {
+  if (!activeModalReminderId) return;
+  completeReminderById(activeModalReminderId);
+}
+
+function onModalLater() {
+  const id = activeModalReminderId;
+  if (!id) return;
+  const idx = state.reminders.findIndex((r) => r.id === id);
+  if (idx >= 0) {
+    state.reminders[idx] = { ...state.reminders[idx], notifiedAt: Date.now() };
+    reminderStorage.save(state.reminders);
+  }
+  closeReminderModal();
+  renderReminders();
+  checkAndNotify(); // 继续处理下一条到期
+}
+
+function notifyBrowser(reminder) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    const due = getDueInfo(reminder, reminderCtx());
+    const n = new Notification('🏍️ 维修提醒', {
+      body: `${reminder.title}（${reminder.vehicle || '通用'}）— ${due.label}`,
+      tag: reminder.id,
+    });
+    n.onclick = () => {
+      window.focus();
+      n.close();
+    };
+  } catch {
+    // 通知创建失败时静默降级
+  }
 }
 
 /* ---------------- 导出 ---------------- */
