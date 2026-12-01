@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>计数器</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="counter-card">
+      <h1 class="counter-title">计数器</h1>
+      <output class="counter-value" data-count aria-live="polite" aria-atomic="true">0</output>
+      <div class="counter-actions">
+        <button type="button" data-action="decrement" aria-label="减一" disabled>−1</button>
+        <button type="button" data-action="reset" class="is-secondary">重置</button>
+        <button type="button" data-action="increment" aria-label="加一">+1</button>
+      </div>
+      <p class="counter-hint">最小值为 0，点击「重置」可回到初始值。</p>
+    </main>
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>
