@@ -3,20 +3,162 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>计数器</title>
+    <title>摩托车维修记录（离线版）</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <main class="counter-card">
-      <h1 class="counter-title">计数器</h1>
-      <output class="counter-value" data-count aria-live="polite" aria-atomic="true">0</output>
-      <div class="counter-actions">
-        <button type="button" data-action="decrement" aria-label="减一" disabled>−1</button>
-        <button type="button" data-action="reset" class="is-secondary">重置</button>
-        <button type="button" data-action="increment" aria-label="加一">+1</button>
-      </div>
-      <p class="counter-hint">最小值为 0，点击「重置」可回到初始值。</p>
+    <header class="app-header">
+      <h1>摩托车维修记录 <span class="offline-tag">离线可用</span></h1>
+      <p class="hint">数据保存在浏览器本地，双击 HTML 即可在手机/电脑上使用。</p>
+      <div id="stats" class="stats"></div>
+    </header>
+
+    <main class="app-main">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>保养提醒 <span id="reminder-overdue-badge" class="badge badge-danger hidden"></span></h2>
+          <button id="btn-new-reminder" type="button" class="btn btn-secondary">+ 新建提醒</button>
+        </div>
+        <form id="reminder-form" class="reminder-form hidden" novalidate>
+          <div class="grid grid-2">
+            <label>标题
+              <input name="title" type="text" placeholder="例如：换机油" />
+            </label>
+            <label>类型
+              <select name="type">
+                <option value="date">按日期</option>
+                <option value="mileage">按里程</option>
+                <option value="cycle">周期循环</option>
+              </select>
+            </label>
+          </div>
+          <div class="grid grid-2" data-rem="date">
+            <label>到期日期
+              <input name="dueDate" type="date" />
+            </label>
+          </div>
+          <div class="grid grid-2" data-rem="mileage">
+            <label>到期里程 (km)
+              <input name="dueMileage" type="number" min="1" step="1" />
+            </label>
+            <label>关联车辆（可选）
+              <select name="vehicle"><option value="">不关联（手填当前里程）</option></select>
+            </label>
+            <label data-rem="currentMileage">当前里程 (km)
+              <input name="currentMileage" type="number" min="0" step="1" />
+            </label>
+          </div>
+          <div class="grid grid-2" data-rem="cycle">
+            <label>周期类型
+              <select name="cycleType">
+                <option value="mileage">里程</option>
+                <option value="date">日期</option>
+              </select>
+            </label>
+            <label>周期值
+              <input name="cycleValue" type="number" min="1" step="1" placeholder="里程填 km，日期填天数" />
+            </label>
+            <label>关联车辆（可选）
+              <select name="cycleVehicle"><option value="">不关联</option></select>
+            </label>
+          </div>
+          <label>备注
+            <input name="remark" type="text" />
+          </label>
+          <div class="form-errors hidden" data-errors-for="reminder"></div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">保存提醒</button>
+            <button type="button" id="btn-cancel-reminder" class="btn btn-ghost">取消</button>
+          </div>
+        </form>
+        <ul id="reminder-list" class="reminder-list"></ul>
+      </section>
+
+      <section class="panel">
+        <h2 id="form-title">新增维修记录</h2>
+        <form id="record-form" novalidate>
+          <div class="grid grid-4">
+            <label>日期
+              <input name="date" type="date" required />
+            </label>
+            <label>车辆
+              <input name="vehicle" type="text" placeholder="例如：本田 CB400" required />
+            </label>
+            <label>里程 (km)
+              <input name="mileage" type="number" min="0" step="1" required />
+            </label>
+            <label>分类
+              <select name="category"></select>
+            </label>
+          </div>
+          <label>描述
+            <input name="description" type="text" placeholder="例如：更换机油与机滤" required />
+          </label>
+          <fieldset class="parts-fieldset">
+            <legend>配件清单</legend>
+            <div id="parts-rows"></div>
+            <button type="button" id="btn-add-part" class="btn btn-ghost btn-sm">+ 添加配件</button>
+          </fieldset>
+          <div class="grid grid-2">
+            <label>工时费 (元)
+              <input name="laborFee" type="number" min="0" step="0.01" value="0" />
+            </label>
+            <label>合计 (元)
+              <output id="form-total" class="form-total">0.00</output>
+            </label>
+          </div>
+          <label>备注
+            <input name="remark" type="text" />
+          </label>
+          <div class="form-errors hidden" data-errors-for="record"></div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="btn-submit-record">保存记录</button>
+            <button type="button" id="btn-cancel-edit" class="btn btn-ghost hidden">取消编辑</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h2>记录列表</h2>
+          <div class="list-tools">
+            <input id="filter-keyword" type="search" placeholder="多关键词空格分隔（且）" />
+            <select id="filter-category"><option value="">全部分类</option></select>
+            <button type="button" id="btn-clear-filter" class="btn btn-ghost btn-sm">清除筛选</button>
+            <button type="button" id="btn-export" class="btn btn-ghost btn-sm">导出 JSON</button>
+            <label class="btn btn-ghost btn-sm file-label">导入 JSON
+              <input id="import-file" type="file" accept="application/json,.json" hidden />
+            </label>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table id="record-table">
+            <thead>
+              <tr>
+                <th>日期</th><th>车辆</th><th>里程</th><th>分类</th><th>描述</th>
+                <th>配件</th><th>工时费</th><th>合计</th><th>备注</th><th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="record-list"></tbody>
+          </table>
+        </div>
+        <p id="empty-hint" class="empty-hint hidden">暂无记录，快来添加第一条吧。</p>
+      </section>
     </main>
+
+    <div id="modal-overlay" class="modal-overlay hidden" role="dialog" aria-modal="true">
+      <div class="modal">
+        <h3 id="modal-title"></h3>
+        <p id="modal-body"></p>
+        <div class="modal-actions">
+          <button type="button" id="modal-complete" class="btn btn-primary">完成</button>
+          <button type="button" id="modal-later" class="btn btn-ghost">稍后</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
     <script type="module" src="./src/app.js"></script>
   </body>
 </html>
